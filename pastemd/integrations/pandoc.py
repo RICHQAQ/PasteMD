@@ -15,6 +15,7 @@ from ..utils.logging import log
 LUA_KEEP_ORIGINAL_FORMULA = resource_path("lua/keep-latex-math.lua")
 LUA_LATEX_REPLACEMENTS = resource_path("lua/latex-replacements.lua")
 LUA_NORMALIZE_MARKDOWN_BREAKS = resource_path("lua/normalize-markdown-breaks.lua")
+LUA_RECOVER_HTML_MATH = resource_path("lua/recover-html-math.lua")
 MARKDOWN_READER_EXTENSIONS = "+tex_math_dollars+raw_tex+tex_math_double_backslash+tex_math_single_backslash"
 
 
@@ -136,6 +137,7 @@ class PandocIntegration:
             "-t", "gfm-raw_html+tex_math_dollars",
             "-o", "-",          # 输出到 stdout
             "--wrap", "none",   # 不自动换行，方便你后处理
+            "--lua-filter", LUA_RECOVER_HTML_MATH,
         ]
         cmd += self._build_filter_args(custom_filters)
 
@@ -415,6 +417,7 @@ class PandocIntegration:
             "-t", "docx",
             "-o", "-",
             "--highlight-style", "tango",
+            "--lua-filter", LUA_RECOVER_HTML_MATH,
         ]
         if enable_latex_replacements:
             cmd += ["--lua-filter", LUA_LATEX_REPLACEMENTS]
