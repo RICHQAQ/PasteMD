@@ -106,6 +106,25 @@ local function has_cjk(s)
   return false
 end
 
+-- 判断内容是否像 LaTeX 公式，防止成对 $ 包裹的正文被误转公式（R1/R2）：
+-- 含反斜杠命令或数学运算符视为公式；否则不得含汉字或 2+ 字母的英文单词。
+-- 拦截 $HOME and $PATH、${name} and、$ npm install $、装饰性 $$ 包裹的正文等
+local function looks_like_math(t)
+  if t == "" then
+    return false
+  end
+  if t:find("\\", 1, true) then
+    return true
+  end
+  if t:find("[=+*/^<>]") then
+    return true
+  end
+  if has_cjk(t) then
+    return false
+  end
+  return t:match("%a%a+") == nil
+end
+
 -- 从连续纯文本中解析未转换的 $$ ... $$ 和 $ ... $ 公式
 local function parse_inline_math_from_text(s)
   local out = {}
@@ -136,13 +155,15 @@ local function parse_inline_math_from_text(s)
         end
         if close_pos then
           local inner = trim(s:sub(i + 2, close_pos - 1))
-          if inner ~= "" then
+          if inner ~= "" and looks_like_math(inner) then
             flush_buf()
             out[#out + 1] = pandoc.Math("DisplayMath", inner)
             i = close_pos + 2
           else
-            buf[#buf + 1] = "$$"
-            i = i + 2
+            -- 内容不像公式（如 span 拆分的 $$正文$$）：整对 $$ 原文保留并跳过，
+            -- 避免闭合 $$ 与后续 $$ 错位配对（R2 单段落场景）
+            buf[#buf + 1] = s:sub(i, close_pos + 1)
+            i = close_pos + 2
           end
         else
           buf[#buf + 1] = "$$"
@@ -169,14 +190,23 @@ local function parse_inline_math_from_text(s)
               -- 2. 内容非空且不含段落空行
               -- 3. 若含中文且不含反斜杠 LaTeX 命令，则不视为公式
               -- 4. 若首尾带空格（如 $ l $），额外要求不以数字开头（防止 $ 100 ... $ 误判）
+              -- 5. 内容需像公式（排除 $HOME and $PATH、$ npm install $ 等英文正文）
               local edge_space_ok = (not has_edge_space) or (not inner:match("^%d"))
-              if inner ~= ""
+              local guards_ok = inner ~= ""
                 and not after_ch:match("%d")
                 and not raw_inner:find("\n\n", 1, true)
                 and (not has_cjk(inner) or inner:find("\\", 1, true))
-                and edge_space_ok then
+                and edge_space_ok
+              if guards_ok and looks_like_math(inner) then
                 flush_buf()
                 out[#out + 1] = pandoc.Math("InlineMath", inner)
+                i = j + 1
+                matched = true
+              elseif guards_ok then
+                -- 内容不像公式：整对 $...$ 原文保留并跳过闭合符，
+                -- 避免闭合 $ 变成新开符与后续 $ 移位配对（R1）
+                flush_buf()
+                buf[#buf + 1] = s:sub(i, j)
                 i = j + 1
                 matched = true
               end
@@ -219,7 +249,7 @@ local function recover_display_math_blocks(blocks)
 
       -- 情况 1：单个段落以 $$ 开头且以 $$ 结尾
       local inner = trimmed:match("^%$%$(.+)%$%$$")
-      if inner and not inner:find("%$%$", 1, true) and trim(inner) ~= "" then
+      if inner and not inner:find("%$%$", 1, true) and looks_like_math(trim(inner)) then
         result[#result + 1] = pandoc.Para({ pandoc.Math("DisplayMath", trim(inner)) })
         i = i + 1
 
@@ -241,12 +271,16 @@ local function recover_display_math_blocks(blocks)
 
         if close_idx and #lines > 0 then
           local combined = trim(table.concat(lines, "\n"))
-          if combined ~= "" then
+          if looks_like_math(combined) and not combined:find("$$", 1, true) then
             result[#result + 1] = pandoc.Para({ pandoc.Math("DisplayMath", combined) })
             i = close_idx + 1
           else
-            result[#result + 1] = blocks[i]
-            i = i + 1
+            -- 中间内容不像公式（如装饰性 $$ 包裹的正文）：连同配对的 $$ 整体保留，
+            -- 避免旧的闭合 $$ 与后续 $$ 错位配对（R2）
+            for k = i, close_idx do
+              result[#result + 1] = blocks[k]
+            end
+            i = close_idx + 1
           end
         else
           result[#result + 1] = blocks[i]
