@@ -2,6 +2,16 @@
 
 import re
 
+_BLOCKQUOTE_PREFIX_RE = re.compile(r'^((?:[ \t]*>[ \t]?)+)')
+
+
+def _split_blockquote(line: str) -> tuple[str, str]:
+    """拆分块引用的前缀标记与引用内正文，非引用行返回空前缀。"""
+    match = _BLOCKQUOTE_PREFIX_RE.match(line)
+    if not match:
+        return '', line
+    return match.group(1), line[match.end():]
+
 
 def normalize_markdown(md_text: str) -> str:
     """
@@ -27,9 +37,16 @@ def normalize_markdown(md_text: str) -> str:
     in_code_block = False
     in_table = False
     prev_line_type = 'start'  # start, empty, text, heading, code, table, list, quote, hr
+    prev_quote_inner_type = None
     
     for i, line in enumerate(lines):
         current_type = _get_line_type(line, in_code_block, in_table)
+        quote_prefix, quote_inner = _split_blockquote(line)
+        is_quote_content = bool(quote_prefix) and bool(quote_inner.strip())
+        quote_inner_type = (
+            _get_line_type(quote_inner, in_code_block, in_table)
+            if is_quote_content else None
+        )
         
         # 代码块状态切换
         if line.startswith('```'):
@@ -43,9 +60,19 @@ def normalize_markdown(md_text: str) -> str:
         
         # 决定是否需要在当前行前添加空行
         need_blank_before = _should_add_blank_line(prev_line_type, current_type)
+        blank_line = ''
+        # 块引用内部的块级元素（如列表）也需要空行分隔，
+        # 否则 Pandoc 会把 "- ..." 当作上一段落的普通文字。
+        if (
+            is_quote_content
+            and prev_quote_inner_type not in (None, 'empty')
+            and _should_add_blank_line(prev_quote_inner_type, quote_inner_type)
+        ):
+            need_blank_before = True
+            blank_line = quote_prefix.rstrip()
         
         if need_blank_before and result and result[-1].strip():
-            result.append('')
+            result.append(blank_line)
         
         result.append(line)
         
@@ -57,6 +84,7 @@ def normalize_markdown(md_text: str) -> str:
         
         # 更新前一行类型
         prev_line_type = current_type if line.strip() else 'empty'
+        prev_quote_inner_type = quote_inner_type
     
     text = '\n'.join(result)
     
