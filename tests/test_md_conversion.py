@@ -34,6 +34,21 @@ def test_table_inside_code_fence_untouched():
     assert convert_embedded_html_tables(md) == md
 
 
+@pytest.mark.parametrize("marker", ["`", "~"])
+def test_shorter_fence_inside_example_keeps_table_literal(marker):
+    table = '<table><tr><td>示例</td></tr></table>'
+    example = '\n'.join([marker * 4 + 'md', marker * 3, table, marker * 3, marker * 5])
+    out = convert_embedded_html_tables(example + '\n\n' + table)
+    assert out.startswith(example)
+    assert out.count(table) == 1
+    assert '| 示例 |' in out
+
+
+def test_fence_with_text_does_not_end_code_block():
+    md = '```md\n```html\n<table><tr><td>A</td></tr></table>\n```'
+    assert convert_embedded_html_tables(md) == md
+
+
 def test_table_inside_html_comment_untouched():
     md = '<!-- <table><tr><td>x</td></tr></table> -->'
     assert convert_embedded_html_tables(md) == md
