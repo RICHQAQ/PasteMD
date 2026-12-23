@@ -1,6 +1,7 @@
 """Cell formatting utilities for spreadsheet insertion."""
 
 import re
+import string
 from typing import List, Optional
 
 
@@ -78,8 +79,8 @@ class CellFormat:
                 current_text.clear()
         
         while i < len(text):
-            # 处理转义字符
-            if text[i] == '\\' and i + 1 < len(text):
+            # 处理转义字符:反斜杠只转义标点,其他情况(如 C:\Users)是普通字符
+            if text[i] == '\\' and i + 1 < len(text) and text[i + 1] in string.punctuation:
                 current_text.append(text[i + 1])
                 i += 2
                 continue
@@ -136,6 +137,13 @@ class CellFormat:
                     i += 1
                 continue
             
+            # 单词内部的下划线(如 user_id_list)不是强调标记
+            if text[i] == '_' and i > 0 and text[i - 1].isalnum():
+                while i < len(text) and text[i] == '_':
+                    current_text.append(text[i])
+                    i += 1
+                continue
+            
             # 检测粗斜体 ___...___ (必须在 __ 之前检测)
             if text[i:i + 3] == '___' and not bold and not italic:
                 end = text.find('___', i + 3)
@@ -151,7 +159,7 @@ class CellFormat:
                 # 查找匹配的 __,需要跳过单个 _
                 end = i + 2
                 while end < len(text) - 1:
-                    if text[end:end + 2] == '__':
+                    if text[end:end + 2] == '__' and not text[end + 2:end + 3].isalnum():
                         flush_current()
                         inner = text[i + 2:end]
                         segments.extend(self._parse_segments(inner, True, italic, strikethrough))
@@ -165,11 +173,18 @@ class CellFormat:
                 continue
             
             # 检测斜体 *...* 或 _..._ (移除 not italic 限制,允许在粗体内使用斜体)
-            if text[i] == '*' and (i + 1 >= len(text) or text[i + 1] != '*'):
+            # 标记内侧不能是空白,否则是普通字符(如 2 * 3 * 4)
+            if text[i] == '*' and text[i + 1:i + 2] != '*' and not text[i + 1:i + 2].isspace():
                 end = i + 1
                 # 查找匹配的结束星号
                 while end < len(text):
-                    if text[end] == '*' and (end + 1 >= len(text) or text[end + 1] != '*'):
+                    # 跳过内部成对的 **...**,它们的星号不是结束标记
+                    if (text[end:end + 2] == '**' and text[end - 1] != '\\'
+                            and '**' in text[end + 2:]):
+                        end = text.find('**', end + 2) + 2
+                        continue
+                    if (text[end] == '*' and text[end + 1:end + 2] != '*'
+                            and not text[end - 1].isspace()):
                         flush_current()
                         inner = text[i + 1:end]
                         # 递归解析,传递斜体状态
@@ -183,10 +198,16 @@ class CellFormat:
                     i += 1
                 continue
             
-            if text[i] == '_' and (i + 1 >= len(text) or text[i + 1] != '_'):
+            if text[i] == '_' and text[i + 1:i + 2] != '_' and not text[i + 1:i + 2].isspace():
                 end = i + 1
                 while end < len(text):
-                    if text[end] == '_' and (end + 1 >= len(text) or text[end + 1] != '_'):
+                    if (text[end:end + 2] == '__' and text[end - 1] != '\\'
+                            and '__' in text[end + 2:]):
+                        end = text.find('__', end + 2) + 2
+                        continue
+                    if (text[end] == '_' and text[end + 1:end + 2] != '_'
+                            and not text[end - 1].isspace()
+                            and not text[end + 1:end + 2].isalnum()):
                         flush_current()
                         inner = text[i + 1:end]
                         segments.extend(self._parse_segments(inner, bold, True, strikethrough))
