@@ -37,7 +37,6 @@ def convert_embedded_html_tables(md_text: str) -> str:
     lines = md_text.split("\n")
     out: List[str] = []
     pending: List[str] = []
-    in_code = False
     fence = ""
 
     def flush_pending() -> None:
@@ -48,15 +47,16 @@ def convert_embedded_html_tables(md_text: str) -> str:
 
     for line in lines:
         stripped = line.strip()
-        if stripped.startswith("```") or stripped.startswith("~~~"):
-            flush_pending()
-            if not in_code:
-                in_code, fence = True, stripped[:3]
-            elif stripped.startswith(fence):
-                in_code, fence = False, ""
+        if fence:
+            # 结束围栏必须使用相同字符，长度不短于起始围栏，且后面不能有正文。
+            if stripped.startswith(fence) and not stripped.lstrip(fence[0]):
+                fence = ""
             out.append(line)
             continue
-        if in_code:
+        opening = re.match(r"`{3,}|~{3,}", stripped)
+        if opening:
+            flush_pending()
+            fence = opening.group()
             out.append(line)
         else:
             pending.append(line)
